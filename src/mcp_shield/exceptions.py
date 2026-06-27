@@ -1,86 +1,86 @@
-"""McpShield exceptions — typed hierarchy with structured context.
+"""mcp-shield exceptions — typed hierarchy with structured context.
 
-Pattern: stripe-python / boto3 — every error carries structured fields
-(http_status, error_code, request_id) so callers can branch on cause, not
-just message text. The base class is never raised directly.
-
-Add or rename subclasses to match the upstream API's failure modes.
+Pattern: stripe-python / boto3. Each error carries the structured fields
+callers need (tool name, request id, etc.) so they can branch on cause,
+not just message text. The base class is never raised directly.
 """
+
 from __future__ import annotations
 
 from typing import Any
 
 
-class McpShieldError(Exception):
-    """Base exception for all McpShield client errors.
+class ShieldError(Exception):
+    """Base exception for all mcp-shield errors.
 
-    Subclasses set a default ``http_status`` and may add their own structured
-    fields. Never raise this directly — raise the most specific subclass.
+    Subclasses set their own structured fields. Never raise this directly —
+    raise the most specific subclass.
     """
 
-    http_status: int | None = None
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        http_status: int | None = None,
-        error_code: str | None = None,
-        request_id: str | None = None,
-        body: Any = None,
-    ) -> None:
+    def __init__(self, message: str, **fields: Any) -> None:
         super().__init__(message)
-        self.http_status = http_status if http_status is not None else self.http_status
-        self.error_code = error_code
-        self.request_id = request_id
-        self.body = body
+        self.fields = fields
 
     def __repr__(self) -> str:
-        parts = [f"http_status={self.http_status!r}"]
-        if self.error_code:
-            parts.append(f"error_code={self.error_code!r}")
-        if self.request_id:
-            parts.append(f"request_id={self.request_id!r}")
-        return f"{type(self).__name__}({', '.join(parts)})"
+        if not self.fields:
+            return f"{type(self).__name__}({str(self)!r})"
+        parts = ", ".join(f"{k}={v!r}" for k, v in self.fields.items())
+        return f"{type(self).__name__}({str(self)!r}, {parts})"
 
 
-class McpShieldAuthError(McpShieldError):
-    """401 (bad/expired token) or 403 (insufficient scope)."""
+class ShieldConfigError(ShieldError):
+    """mcp-shield itself is misconfigured (bad env var, missing sink, etc.).
 
-    http_status = 401
-
-
-class McpShieldNotFoundError(McpShieldError):
-    """404 — resource doesn't exist or you don't have access."""
-
-    http_status = 404
+    Raised once at startup, not per-tool. Indicates a deploy-time problem
+    the operator must fix.
+    """
 
 
-class McpShieldRateLimitError(McpShieldError):
-    """429 — rate limit hit. Includes ``retry_after`` if the server sent one."""
+class ShieldValidationError(ShieldError):
+    """Tool input failed JSON-schema validation.
 
-    http_status = 429
+    Carries the failing field path and the validator's error message so
+    the agent can self-correct.
+    """
+
+    def __init__(self, message: str, *, field_path: str, validator_msg: str) -> None:
+        super().__init__(message, field_path=field_path, validator_msg=validator_msg)
+        self.field_path = field_path
+        self.validator_msg = validator_msg
+
+
+class ShieldInjectionDetected(ShieldError):
+    """Output sanitizer detected a prompt-injection pattern.
+
+    The tool result is replaced with a redacted copy; this exception is
+    raised only in ``strict=True`` mode. The pattern that matched is in
+    ``.pattern``.
+    """
+
+    def __init__(self, message: str, *, pattern: str, snippet: str) -> None:
+        super().__init__(message, pattern=pattern, snippet=snippet)
+        self.pattern = pattern
+        self.snippet = snippet
+
+
+class ShieldAuthError(ShieldError):
+    """OAuth 2.1 resource-server rejected the bearer token.
+
+    Raised by :func:`require_scope` when the token is missing, expired,
+    or lacks the required scope.
+    """
 
     def __init__(
         self,
         message: str,
         *,
-        retry_after: float | None = None,
-        **kwargs: Any,
+        http_status: int = 401,
+        required_scope: str | None = None,
     ) -> None:
-        super().__init__(message, **kwargs)
-        self.retry_after = retry_after
-
-
-class McpShieldAPIError(McpShieldError):
-    """5xx or other non-2xx response that wasn't caught by a more specific
-    exception. Caller may retry after a backoff."""
-
-    http_status = 500
-
-
-class McpShieldConnectionError(McpShieldError):
-    """Network-level failure (DNS, TCP, TLS). Distinct from HTTP errors so
-    callers can retry transient connectivity issues."""
-
-    http_status = None
+        super().__init__(
+            message,
+            http_status=http_status,
+            required_scope=required_scope,
+        )
+        self.http_status = http_status
+        self.required_scope = required_scope

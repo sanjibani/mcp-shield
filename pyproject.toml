@@ -1,7 +1,7 @@
 [project]
 name = "mcp_shield"
 dynamic = ["version"]
-description = "<DESCRIPTION>"
+description = "Security primitives for MCP servers — isError-compliance, JSONL audit, JSON-schema input validation, output sanitization, OAuth 2.1 scope enforcement"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -102,7 +102,10 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["PLR0913", "ARG", "PTH", "T20", "PLR0912", "PLR0915"]
+"tests/*" = ["PLR0913", "ARG", "PTH", "T20", "PLR0912", "PLR0915", "PLC0415", "PLW1510", "PLR1714"]
+"src/mcp_shield/audit.py" = ["T201"]  # print() is the intentional stdout-free sink
+"src/mcp_shield/exceptions.py" = ["N818"]  # ShieldInjectionDetected is intentional
+"src/mcp_shield/server.py" = ["PLC0415"]  # lazy imports inside tool bodies are intentional
 
 [tool.ruff.format]
 quote-style = "double"
